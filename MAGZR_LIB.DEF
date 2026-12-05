@@ -1,0 +1,6 @@
+; Filename: MAGZR_LIB.DEF
+LIBRARY MAGZR.DLL
+; *** Visual Studio 2019 EXPORT ALIASES ONLY ***
+; Zone Raiders II by MagiComm, Inc. - Copyright (c) 2026 Elwynor Technologies
+EXPORTS
+    init__magzr=_init__magzr	@1

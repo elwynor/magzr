@@ -1,0 +1,29 @@
+; MAGZR.MDF
+
+Module Name: Zone Raiders II
+
+Developer: Elwynor Technologies
+
+Original Developer: Codesmiths, Inc., Crystal Vision, Inc. & MagiComm, Inc.
+
+Requires:
+Replaces:
+
+Install:
+
+Online user manual: MAGZR.DOC
+
+DLLs: MAGZR
+MSGs: MAGZR
+
+Btrieve page size: 1024
+Btrieve files:     1
+
+Cleanup:
+
+Event-1:
+Event-2:
+Event-3:
+Event-4:
+
+Add-On Utility:
