@@ -1,6 +1,6 @@
 /*****************************************************************************
  *                                                                           *
- *    Zone Raiders II                                                  v2.0  *
+ *    Zone Raiders II                                                  v2.1  *
  *                                                                           *
  *    magzr.c                                                                *
  *                                                                           *
@@ -8,6 +8,7 @@
  *    Zone Raiders II by Crystal Vision, Inc. and MagiComm, Inc. (1993)      *
  *    Source reconstructed from the 1993 release: Rick Hadsall 2026          *
  *    WG3.2 and V10 ports: Rick Hadsall December 2026                        *
+ *    v2.1 enhanced drones: Rick Hadsall December 2026                       *
  *                                                                           *
  * Copyright (C) 2026 Rick Hadsall.  All Rights Reserved.                    *
  *                                                                           *
@@ -80,6 +81,8 @@ static SHORT whereinpak(SHORT who, SHORT item);
 static SHORT floornext(ZRUSER *who, SHORT start);
 static SHORT floorplace(SHORT active, SHORT x, SHORT y);
 static VOID drinit(VOID);
+static VOID floorseen(SHORT old, SHORT new);
+static VOID tellat(SHORT x, SHORT y, SHORT skip);
 static VOID inv(VOID);
 static VOID cmdget(VOID);
 static VOID cmddrop(VOID);
@@ -115,6 +118,7 @@ static SHORT zrstt;             /* module state number                      */
 static DFAFILE *zrbb;           /* saved players                            */
 static HMCVFILE zrmb;           /* message file                             */
 static SHORT zrcst,ndrone,zrdead;
+static SHORT zrenh;             /* SysOp switch: enhanced drones            */
 static ZRUSER *zruser;          /* nterms players followed by the drones    */
 static ZRUSER *zrptr;           /* current player                           */
 static ZRFLOOR *floorob;
@@ -2184,6 +2188,7 @@ init__magzr(VOID)
     zrcst=numopt(ZRCST,0,500);
     ndrone=numopt(ZRMDRN,1,MAXDRONE);
     zrdead=numopt(ZRDEAD,1,32000);
+    zrenh=ynopt(ZRENHDRN);
     nfloor=(nterms+ndrone)*40;
     npyro=(nterms+ndrone)*5;
     floorob=(ZRFLOOR *)alczer(nfloor*sizeof(ZRFLOOR));
@@ -3274,6 +3279,179 @@ fire(CHAR *dir, SHORT power)
 
 static SHORT rallyx,rallyy;     /* where hurt drones go to recover          */
 
+#define NDRGUNS  14             /* weapons an enhanced drone may be issued  */
+#define MAXSPARE 3              /* ammunition it will carry besides the gun */
+
+static SHORT drguns[NDRGUNS]={0,1,2,3,4,5,6,39,40,41,47,48,49,50};
+
+static SHORT
+drfits(SHORT g, SHORT item)     /* is "item" ammunition for weapon "g"?     */
+{
+    switch (g) {
+    case 39: case 40:
+        return(item == IARROWS);
+    case 41:
+        return(item == IBOLTS);
+    case 47:
+        return(item == ICLIP380);
+    case 48:
+        return(item == ICLIP9);
+    case 49:
+        return(item == ICLIP475);
+    case 50:
+        return(item == ISNAIL || item == ICLIP223);
+    }
+    return(0);
+}
+
+static SHORT
+drclip(SHORT g)                 /* the ammunition a drone is issued         */
+{
+    switch (g) {
+    case 39: case 40:
+        return(IARROWS);
+    case 41:
+        return(IBOLTS);
+    case 47:
+        return(ICLIP380);
+    case 48:
+        return(ICLIP9);
+    case 49:
+        return(ICLIP475);
+    }
+    return(ICLIP223);
+}
+
+static SHORT
+drspare(ZRUSER *drn, SHORT g)   /* slot of ammunition with rounds left      */
+{
+    SHORT s;
+
+    for (s=0; s < NSLOTS; s++) {
+        if (drfits(g,drn->inv[s].item) && drn->inv[s].count > 0) {
+            return(s);
+        }
+    }
+    return(-1);
+}
+
+static SHORT
+drspares(ZRUSER *drn, SHORT g)  /* how many of those it carries             */
+{
+    SHORT s,n=0;
+
+    for (s=0; s < NSLOTS; s++) {
+        if (drfits(g,drn->inv[s].item) && drn->inv[s].count > 0) {
+            n++;
+        }
+    }
+    return(n);
+}
+
+static VOID
+drarm(ZRUSER *drn)              /* any weapon, loaded, with one spare       */
+{
+    SHORT g=drguns[rnd(NDRGUNS)];
+
+    setslot(drn,0,g);
+    if (g <= 6) {
+        return;
+    }
+    drn->inv[0].count=amcap[zritem[g].ammo];
+    setslot(drn,2,drclip(g));
+    if ((g == 47 || g == 48) && !rnd(3)) {
+        setslot(drn,3,ISILENCR);        /* some pistols come silenced       */
+        drn->inv[3].on=1;
+    }
+}
+
+static VOID
+drrestock(ZRUSER *drn)          /* back at base: full gun and a full spare  */
+{
+    SHORT g,s;
+
+    if ((g=gunitem(drn)) <= 6) {
+        return;
+    }
+    drn->inv[drn->gun].count=amcap[zritem[g].ammo];
+    for (s=0; s < NSLOTS; s++) {        /* throw out the empties            */
+        if (drfits(g,drn->inv[s].item) && drn->inv[s].count <= 0) {
+            drn->inv[s].item=-1;
+        }
+    }
+    if ((s=drspare(drn,g)) != -1) {
+        if (drn->inv[s].count < zritem[drn->inv[s].item].count) {
+            drn->inv[s].count=zritem[drn->inv[s].item].count;
+        }
+        return;
+    }
+    for (s=0; s < NSLOTS; s++) {
+        if (drn->inv[s].item == -1) {
+            setslot(drn,s,drclip(g));
+            return;
+        }
+    }
+}
+
+static SHORT
+drdry(ZRUSER *drn)              /* a bow or firearm with nothing to shoot   */
+{
+    SHORT g=gunitem(drn);
+
+    return(g > 6 && drn->inv[drn->gun].count <= 0 && drspare(drn,g) == -1);
+}
+
+static SHORT
+drreload(SHORT who)             /* 1 if the drone spent this turn reloading */
+{
+    ZRUSER *drn=uzr(who);
+    SHORT g=gunitem(drn),am,src,need;
+
+    if (g <= 6 || drn->inv[drn->gun].count > 0
+     || (src=drspare(drn,g)) == -1) {
+        return(0);
+    }
+    am=zritem[g].ammo;
+    need=min(amcap[am],drn->inv[src].count);
+    drn->inv[drn->gun].count=need;
+    drn->inv[src].count-=need;
+    if (drn->inv[src].count <= 0) {
+        drn->inv[src].item=-1;
+    }
+    drn->timeout=amload[am];
+    hdlsndu(who,20,2);
+    return(1);
+}
+
+static SHORT
+drgather(SHORT who)             /* pick up ammunition lying here: seconds   */
+{
+    ZRUSER *drn=uzr(who);
+    SHORT g=gunitem(drn),i,p,item,secs=0;
+
+    if (g <= 6) {
+        return(0);
+    }
+    for (i=floornext(drn,0); i != -1; i=floornext(drn,i+1)) {
+        item=floorob[i].s.item;
+        if (!drfits(g,item) || floorob[i].s.count <= 0
+         || drspares(drn,g) >= MAXSPARE || (p=whereinpak(who,-1)) == -1) {
+            continue;
+        }
+        drn->inv[p]=floorob[i].s;
+        floorob[i].active=0;
+        floorseen(i,-1);
+        setmbk(zrmb);
+        zrclr();
+        prfmsg(GETHEGOT,drn->userid,zritem[item].name);
+        tellat(drn->xc,drn->yc,who);
+        zrclr();
+        rstmbk();
+        secs=2;
+    }
+    return(secs);
+}
+
 static VOID
 drname(ZRUSER *drn, SHORT who)
 {
@@ -3302,6 +3480,9 @@ drinit(VOID)
         setslot(drn,0,zrdrone[a-nterms].gun);
         drn->knife=1;
         setslot(drn,1,zrdrone[a-nterms].knife);
+        if (zrenh) {
+            drarm(drn);
+        }
         drn->bux=100;
         drn->side=2;
         team[2].nply++;
@@ -3326,6 +3507,9 @@ drspawn(SHORT who, SHORT killer)        /* replace a dead drone             */
     setslot(drn,0,rnd(7));
     drn->knife=1;
     setslot(drn,1,rnd(5)+IBOWIE);
+    if (zrenh) {
+        drarm(drn);
+    }
     drn->bux=1;
     drn->side=2;
     drn->dead=zrdead;
@@ -3339,11 +3523,11 @@ drspawn(SHORT who, SHORT killer)        /* replace a dead drone             */
     rstmbk();
 }
 
-static VOID
-drarrive(SHORT x, SHORT y, SHORT who)
+static SHORT
+drarrive(SHORT x, SHORT y, SHORT who)   /* returns seconds lost there       */
 {
     ZRUSER *drn=uzr(who);
-    SHORT i;
+    SHORT i,secs=0;
 
     for (i=0; i < NSEEN; i++) {
         drn->seen[i]=-1;
@@ -3358,6 +3542,9 @@ drarrive(SHORT x, SHORT y, SHORT who)
         if (landmine[i].damage && landmine[i].x == x && landmine[i].y == y) {
             blast(&landmine[i]);
         }
+    }
+    if (drn->dead) {
+        return(0);
     }
     /* 1993 bug fixed: this searched the floor where the last caller stood */
     for (i=floornext(drn,0); i != -1; i=floornext(drn,i+1)) {
@@ -3374,17 +3561,24 @@ drarrive(SHORT x, SHORT y, SHORT who)
             hdlsnd(-1,x,y,33,2);
             hdlsndu(who,16,rnd(4)+4);
             inflict(-1,who,rnd(3)+1,0);
-            drn->timeout+=10;
             floorob[i].active=0;
+            if (drn->dead) {
+                return(0);
+            }
+            secs+=10;
         }
     }
+    if (zrenh) {
+        secs+=drgather(who);
+    }
+    return(secs);
 }
 
 static VOID
 drstep(CHAR *where, SHORT who, SHORT gait)
 {
     ZRUSER *drn=uzr(who);
-    SHORT d,x,y;
+    SHORT d,x,y,lost;
 
     if ((d=getdir(where)) == -1) {
         return;
@@ -3396,9 +3590,14 @@ drstep(CHAR *where, SHORT who, SHORT gait)
         return;
     }
     hdlsndu(who,0,gaitloud[gait]);
-    drarrive(x,y,who);
+    lost=drarrive(x,y,who);
+    if (drn->dead) {
+        return;
+    }
     drn->timeout=gaitsecs[gait];
     drn->timeout+=drn->timeout/2+1;
+    /* 1993 bug fixed: the time lost to a trip-wire was overwritten here    */
+    drn->timeout+=lost;
 }
 
 static VOID
@@ -3411,6 +3610,9 @@ drwander(SHORT who)             /* head for the rally point and heal        */
         drn->bux=1;
         drn->hp=24;
         drn->timeout=15;
+        if (zrenh) {
+            drrestock(drn);
+        }
         return;
     }
     d=dirfrom(drn->xc,drn->yc,rallyx,rallyy);
@@ -3447,11 +3649,15 @@ drenergy(SHORT g, CHAR *dir, SHORT power, SHORT who)
     drn->ep-=need;
     if (rnd(125)-50 > drn->inv[drn->gun].cond) {
         if (!rnd(4)) {
-            inflict(-1,who,rnd(3),2);
+            /* 1993 bug fixed: if the blast killed the drone, its
+               replacement lost its new weapon                          */
             drn->inv[drn->gun].item=-1;
             drn->gun=-1;
+            inflict(-1,who,rnd(3),2);
         }
-        drn->timeout=1;
+        if (!drn->dead) {
+            drn->timeout=1;
+        }
         return;
     }
     hdlsndu(who,g+7,gunloud[g]+power-1);
@@ -3466,13 +3672,8 @@ drenergy(SHORT g, CHAR *dir, SHORT power, SHORT who)
     zrclr();
 }
 
-/* UNUSABLE AS SHIPPED: drones are only ever given energy guns (see zrdrone[]
-   and drspawn()), so this bow and firearm branch of the 1993 code is never
-   reached.  It is kept as found.  Before arming drones with these weapons:
-     - the round count is only saved when it reaches zero, so a drone with two
-       or more rounds never uses one up;
-     - drones are given no ammunition and never reload;
-     - the silencer wear table is indexed by inventory slot, not ammunition.  */
+/* Bows and firearms.  The 1993 release only ever gave drones energy guns, so
+   this is reached only with enhanced drones switched on.                     */
 static VOID
 drshoot(SHORT g, CHAR *dir, SHORT who)
 {
@@ -3526,20 +3727,21 @@ drshoot(SHORT g, CHAR *dir, SHORT who)
         }
     }
     if (amsil[am] > 0 && (p=whereinpak(who,ISILENCR)) != -1 && drn->inv[p].on > 0) {
-        if (drn->inv[p].cond < amsil[p]) {          /* 1993: [p], not [am]  */
+        /* 1993 bug fixed: the wear table was indexed by inventory slot */
+        if (drn->inv[p].cond < amsil[am]) {
             drn->inv[p].item=-1;
         }
         else {
-            drn->inv[p].cond-=amsil[p];
+            drn->inv[p].cond-=amsil[am];
             loud=max(0,loud-5);
         }
     }
-    if (!--count) {
-        drn->inv[slot].count=count;                 /* 1993: only when empty */
-    }
+    /* 1993 bug fixed: the count was only saved once it reached zero        */
+    drn->inv[slot].count=count-1;
     if (hit) {
         prf("\33[31mHit by a %s!\r\33[37m",zrammo[am]);
         outcur(target);
+        zrclr();
         inflict(who,target,hit,0);
         zrclr();
     }
@@ -3743,10 +3945,25 @@ drchatter(SHORT who)
     rstmbk();
 }
 
+static SHORT
+drfoe(ZRUSER *drn)              /* a player standing here, or -1            */
+{
+    SHORT a;
+
+    for (a=0; a < nterms; a++) {
+        if (gtzrus(a) != -1 && uzr(a)->xc == drn->xc
+         && uzr(a)->yc == drn->yc) {
+            return(a);
+        }
+    }
+    return(-1);
+}
+
 static VOID
 dronetick(SHORT who)
 {
     ZRUSER *drn=uzr(who);
+    SHORT foe;
 
     if (drn->dead) {
         if (!--drn->dead) {             /* back on the grid                 */
@@ -3786,6 +4003,20 @@ dronetick(SHORT who)
         drn->strain--;
     }
     drn->fatigue=drn->strain-drn->stim*5;
+    if (zrenh) {
+        if (drreload(who)) {
+            return;
+        }
+        if (drdry(drn)) {               /* knife, and head back to restock  */
+            if ((foe=drfoe(drn)) != -1) {
+                drattack(foe,who);
+            }
+            else {
+                drwander(who);
+            }
+            return;
+        }
+    }
     if (drthink(who)) {
         return;
     }

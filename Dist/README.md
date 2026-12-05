@@ -5,7 +5,7 @@
     / /__/ /_/ / / / /  __/  / _, _/ ___ |_/ // /_/ / /___/ _, _/___/ /  _/ /_/ /
    /____/\____/_/ /_/\___/  /_/ |_/_/  |_/___/_____/_____/_/ |_|/____/  /___/___/
 
-                                 version 2.0
+                                 version 2.1
         By: Codesmiths, Inc., Crystal Vision, Inc. & MagiComm, Inc. (MAG)
                     Copyright (c) 2026 Elwynor Technologies
 </pre>
@@ -120,6 +120,19 @@
 
  5) You receive no bux or score for using landmines or grenades.
 
+## ENHANCED DRONES
+
+ New in 2.1, and on unless you set ZRENHDRN to NO in MAGZR.MSG.  Switch it off
+ to play with the drones of the original release.
+
+ * Drones may carry any weapon: energy guns, bows or firearms.  Some pistols
+   come silenced.
+ * Bows and firearms need ammunition.  A drone starts with its weapon loaded
+   and one spare, and must stop to reload.
+ * Drones pick up ammunition for their weapon when they come across it.
+ * A drone with nothing left to shoot uses its knife and heads back to base,
+   where it heals and restocks.
+
 ## SYSOP COMMANDS
 
  These hidden commands are typed on the playing field.  Each needs the key set
@@ -174,6 +187,9 @@
  * A "%" in a radio message, or a very long name given to the knife attack,
    can no longer crash the board.
  * Some help and item text now agrees with what the game does.
+ * (2.1) A drone that trips a trip-wire now loses the 10 seconds.
+ * (2.1) A drone killed by its own exploding gun no longer disarms the drone
+   that replaces it.
 
 ## LICENSE
 

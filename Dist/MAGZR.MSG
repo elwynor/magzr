@@ -14,6 +14,8 @@ ZRMDRN {ZR: Maximum number of drone players: 8} N 1 8
 
 ZRDEAD {ZR: Seconds before resetting a dead drone: 1000} N 1 32000
 
+ZRENHDRN {ZR: Enhanced drones (any weapon, limited ammo, restocking): YES} B
+
 ZRDRN01 {Big Bill} S 30 Drone player name
 
 ZRDRN02 {Homely Jake} S 30 Drone player name
